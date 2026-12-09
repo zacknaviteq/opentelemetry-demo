@@ -1,0 +1,9 @@
+change_type: bug_fix
+component: email, flagd-ui
+note: Apply OS security updates in the email (Alpine) and flagd-ui (Debian) runtime images to fix critical CVEs reported by ECR image scanning.
+issues: [61]
+subtext: |-
+  email: openssl 3.5.6-r0 -> 3.5.10-r0 (CVE-2026-63073, CVE-2026-75803, CVE-2026-34182)
+  and zlib 1.3.2-r0 -> 1.4-r0 (CVE-2026-4738).
+  flagd-ui: perl 5.40.1-6 -> 5.40.1-6+deb13u1 (CVE-2026-57433, CVE-2026-8376,
+  CVE-2026-12087, CVE-2026-42496, CVE-2026-13221).
