@@ -1,0 +1,4 @@
+change_type: bug_fix
+component: frontend
+note: Bump cross-spawn from 7.0.6 to 7.1.1 in the frontend lockfile (CVE-2026-137197, CVE-2026-137198, CVE-2026-137199).
+issues: []
