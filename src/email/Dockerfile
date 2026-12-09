@@ -13,6 +13,9 @@ RUN apk update && \
 
 FROM docker.io/library/ruby:4.0.5-alpine3.22@sha256:fae3127404cb61d6897d7eed08e65ec7ccc96ba0542dc7c44712efa9b2ef78f0
 
+# Apply Alpine security fixes (openssl, zlib) on top of the pinned base image.
+RUN apk upgrade --no-cache
+
 COPY --from=builder /usr/local/bundle/ /usr/local/bundle/
 
 WORKDIR /email_server

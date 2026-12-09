@@ -85,7 +85,9 @@ RUN mix release
 # the compiled release and other runtime necessities
 FROM docker.io/debian:trixie-20260824-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132 AS final
 
+# Apply Debian security fixes (e.g. perl 5.40.1-6+deb13u1) on top of the pinned base image.
 RUN apt-get update \
+  && apt-get upgrade -y --no-install-recommends \
   && apt-get install -y --no-install-recommends libstdc++6 openssl locales ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
