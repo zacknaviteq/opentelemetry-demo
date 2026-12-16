@@ -1,0 +1,177 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Prometheus for account 960410382237 (us-east-1). Rendered as-is on the
+# monitoring host by monitoring/stack/sync.sh; no secrets in this file.
+global:
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  evaluation_interval: 30s
+  external_labels:
+    monitor: zackpro1
+    account: '960410382237'
+    region: us-east-1
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+scrape_configs:
+  # ---- the stack itself -------------------------------------------------
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+        labels: {team: platform, env: monitoring}
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ['alertmanager:9093']
+        labels: {team: platform, env: monitoring}
+
+  - job_name: grafana
+    static_configs:
+      - targets: ['grafana:3000']
+        labels: {team: platform, env: monitoring}
+    metric_relabel_configs:
+      # Grafana exposes ~2k series of its own internals; keep only health.
+      - source_labels: [__name__]
+        regex: 'up|grafana_build_info|grafana_http_request_duration_seconds_(count|sum)|grafana_alerting_.*|process_(resident_memory_bytes|cpu_seconds_total)'
+        action: keep
+
+  # ---- CloudWatch (ECS, ALB, NAT, Lambda, EC2 credits, ECS task events) ----
+  - job_name: yace
+    scrape_interval: 60s
+    scrape_timeout: 30s
+    static_configs:
+      - targets: ['yace:5000']
+        labels: {team: platform, env: monitoring}
+    metric_relabel_configs:
+      # Team/env labels per AWS service so Alertmanager can route them.
+      - source_labels: [__name__]
+        regex: 'aws_(ecs|applicationelb|monitoring_ecs)_.*'
+        target_label: env
+        replacement: otel-demo
+      - source_labels: [__name__]
+        regex: 'aws_(ecs|applicationelb|monitoring_ecs|natgateway|lambda)_.*'
+        target_label: team
+        replacement: otel-demo
+      - source_labels: [__name__, tag_Team, tag_Project]
+        regex: 'aws_ec2_.*;;(.+)'
+        target_label: team
+      - source_labels: [__name__, tag_Team]
+        regex: 'aws_ec2_.*;(.+)'
+        target_label: team
+      # ECS: short "service" label shared with the RED metrics.
+      - source_labels: [dimension_ServiceName]
+        regex: '(.+)'
+        target_label: service
+      - source_labels: [dimension_Group]
+        regex: 'service:(.+)'
+        target_label: service
+      # The ARN duplicates the dimensions; drop it to keep series small.
+      - regex: 'name|account_id'
+        action: labeldrop
+
+  # ---- EC2 fleet: node_exporter on every instance tagged Monitoring=node-exporter
+  - job_name: node
+    ec2_sd_configs:
+      - region: us-east-1
+        port: 9100
+        refresh_interval: 5m
+        filters:
+          - name: tag:Monitoring
+            values: [node-exporter]
+          - name: instance-state-name
+            values: [running]
+    relabel_configs:
+      # Scrape the private IP only (port 9100 is never public).
+      - source_labels: [__meta_ec2_private_ip]
+        regex: '(.+)'
+        target_label: __address__
+        replacement: '${1}:9100'
+      - source_labels: [__meta_ec2_tag_Name, __meta_ec2_instance_id]
+        regex: ';(.+)'
+        target_label: instance
+      - source_labels: [__meta_ec2_tag_Name]
+        regex: '(.+)'
+        target_label: instance
+      - source_labels: [__meta_ec2_instance_id]
+        target_label: instance_id
+      - source_labels: [__meta_ec2_instance_type]
+        target_label: instance_type
+      - source_labels: [__meta_ec2_availability_zone]
+        target_label: az
+      - source_labels: [__meta_ec2_tag_aws_autoscaling_groupName]
+        regex: '(.+)'
+        target_label: asg
+      - source_labels: [__meta_ec2_tag_Project]
+        target_label: project
+      # team = tag Team, else tag Project.
+      - source_labels: [__meta_ec2_tag_Project]
+        target_label: team
+      - source_labels: [__meta_ec2_tag_Team]
+        regex: '(.+)'
+        target_label: team
+      - target_label: env
+        replacement: ec2
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'go_.*|promhttp_.*|process_.*|node_scrape_collector_.*|node_cpu_guest_seconds_total|node_softnet_.*|node_schedstat_.*'
+        action: drop
+      - source_labels: [__name__]
+        regex: 'node_sockstat_.*|node_netstat_Ip6_.*|node_netstat_Icmp6_.*|node_arp_entries|node_cooling_device_.*|node_power_supply_.*|node_thermal_zone_.*'
+        action: drop
+      # Container veth/bridge interfaces churn on every restart.
+      - source_labels: [device]
+        regex: 'veth.*|br-.*|docker.*|lo'
+        action: drop
+      - source_labels: [__name__, fstype]
+        regex: 'node_filesystem_.*;(tmpfs|devtmpfs|overlay|squashfs|nsfs|ramfs)'
+        action: drop
+
+  # ---- otel-demo apps: RED metrics from the collector's span_metrics/red connector.
+  # dns_sd: no records while the demo is scaled to zero, so no false "down".
+  - job_name: otel-collector
+    dns_sd_configs:
+      - names: ['otel-collector.otel-demo.local']
+        type: A
+        port: 8889
+        refresh_interval: 60s
+    # Exporter job/instance labels become exported_* and are dropped below.
+    relabel_configs:
+      - target_label: team
+        replacement: otel-demo
+      - target_label: env
+        replacement: otel-demo
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'target_info|scrape_.*'
+        action: drop
+      # RED = inbound work only: server and consumer spans.
+      - source_labels: [__name__, span_kind]
+        regex: 'traces_span_metrics_.*;SPAN_KIND_(CLIENT|INTERNAL|PRODUCER)'
+        action: drop
+      - source_labels: [service_name]
+        target_label: service
+      - regex: 'service_name|service_namespace|service_version|instance|exported_job|exported_instance|collector_instance_id|otel_scope_.*'
+        action: labeldrop
+
+  - job_name: otel-collector-self
+    dns_sd_configs:
+      - names: ['otel-collector.otel-demo.local']
+        type: A
+        port: 8888
+        refresh_interval: 60s
+    relabel_configs:
+      - target_label: team
+        replacement: otel-demo
+      - target_label: env
+        replacement: otel-demo
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'otelcol_(exporter|receiver|processor)_.*|otelcol_process_(uptime|memory_rss|runtime_heap_alloc_bytes).*|up'
+        action: keep

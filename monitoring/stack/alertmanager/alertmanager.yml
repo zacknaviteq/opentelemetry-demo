@@ -1,0 +1,135 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Routing: severity first (critical = page now, warning = Slack in working
+# hours, info = daily digest), grouped by team. Secrets are files written by
+# sync.sh from AWS Secrets Manager (monitoring/alertmanager-slack); none here.
+global:
+  resolve_timeout: 5m
+
+templates:
+  - /etc/alertmanager/templates/*.tmpl
+
+time_intervals:
+  # Team working hours (Israel), used for warnings.
+  - name: working-hours
+    time_intervals:
+      - weekdays: ['sunday:thursday']
+        times:
+          - start_time: '08:00'
+            end_time: '18:00'
+        location: Asia/Jerusalem
+  # otel-demo is scaled to zero by otel-demo-scaler outside 08:00-18:00
+  # SUN-THU (infra/schedule.tf). 15 min of grace after the morning start.
+  - name: otel-demo-scaled-down
+    time_intervals:
+      - weekdays: ['friday:saturday']
+        location: Asia/Jerusalem
+      - weekdays: ['sunday:thursday']
+        times:
+          - start_time: '00:00'
+            end_time: '08:15'
+          - start_time: '18:00'
+            end_time: '24:00'
+        location: Asia/Jerusalem
+
+route:
+  receiver: slack-warning
+  group_by: [alertname, team, env]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['alertname="Watchdog"']
+      receiver: 'null'
+
+    - matchers: ['severity="critical"']
+      receiver: critical
+      repeat_interval: 1h
+      routes:
+        - matchers: ['env="otel-demo"']
+          receiver: critical
+          mute_time_intervals: [otel-demo-scaled-down]
+
+    - matchers: ['severity="warning"']
+      receiver: slack-warning
+      active_time_intervals: [working-hours]
+      routes:
+        - matchers: ['env="otel-demo"']
+          receiver: slack-warning
+          active_time_intervals: [working-hours]
+          mute_time_intervals: [otel-demo-scaled-down]
+
+    # Daily digest: one message per team per day with everything still open.
+    - matchers: ['severity="info"']
+      receiver: slack-info
+      group_by: [team]
+      group_wait: 10m
+      group_interval: 24h
+      repeat_interval: 24h
+
+inhibit_rules:
+  # A critical alert hides the warning of the same thing.
+  - source_matchers: ['severity="critical"']
+    target_matchers: ['severity=~"warning|info"']
+    equal: [alertname, instance, service]
+  - source_matchers: ['alertname=~"HostDiskWillFillIn4h|HostDiskSpaceLow"']
+    target_matchers: ['alertname="HostDiskWillFillIn24h"']
+    equal: [instance, mountpoint]
+  - source_matchers: ['alertname="HostMemoryCritical"']
+    target_matchers: ['alertname="HostMemoryLow"']
+    equal: [instance]
+  # A down host explains everything else on it.
+  - source_matchers: ['alertname=~"InstanceDown|Ec2StatusCheckFailed"']
+    target_matchers: ['severity=~"warning|info"']
+    equal: [instance]
+  # No collector -> no RED metrics; do not page for each service.
+  - source_matchers: ['alertname="OtelCollectorDown"']
+    target_matchers: ['alertname=~"Service.*|OtelCollector(ExportFailing|RefusingData)"']
+    equal: [env]
+  # A service without tasks explains its CPU/memory/stop alerts.
+  - source_matchers: ['alertname="EcsServiceNoRunningTasks"']
+    target_matchers: ['alertname=~"EcsService(CpuSaturated|MemoryHigh)|EcsTask.*|Service.*"']
+    equal: [service]
+  - source_matchers: ['alertname="EcsTaskCrashLooping"']
+    target_matchers: ['alertname="EcsTaskStoppedUnexpectedly"']
+    equal: [service]
+  # Unhealthy ALB targets explain 5xx and latency on the ALB.
+  - source_matchers: ['alertname="AlbUnhealthyTargets"']
+    target_matchers: ['alertname=~"AlbTarget5xxRatioHigh|AlbLatencyP99High"']
+    equal: [dimension_LoadBalancer]
+
+receivers:
+  - name: 'null'
+
+  # Page now: Slack + SNS topic monitoring-critical (email; add SMS/PagerDuty there).
+  - name: critical
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack-critical
+        send_resolved: true
+        title: '{{ template "slack.title" . }}'
+        text: '{{ template "slack.text" . }}'
+        color: '{{ template "slack.color" . }}'
+    sns_configs:
+      - topic_arn: arn:aws:sns:us-east-1:960410382237:monitoring-critical
+        sigv4:
+          region: us-east-1
+        subject: '{{ template "sns.subject" . }}'
+        message: '{{ template "slack.text" . }}'
+        send_resolved: true
+
+  - name: slack-warning
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack-warning
+        send_resolved: true
+        title: '{{ template "slack.title" . }}'
+        text: '{{ template "slack.text" . }}'
+        color: '{{ template "slack.color" . }}'
+
+  - name: slack-info
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack-info
+        send_resolved: false
+        title: '{{ template "slack.title" . }}'
+        text: '{{ template "slack.text" . }}'
+        color: '{{ template "slack.color" . }}'

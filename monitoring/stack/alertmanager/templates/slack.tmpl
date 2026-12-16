@@ -1,0 +1,23 @@
+{{/* Copyright The OpenTelemetry Authors. SPDX-License-Identifier: Apache-2.0 */}}
+
+{{ define "slack.title" -}}
+[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.severity | toUpper }} {{ .CommonLabels.alertname }}{{ if .CommonLabels.team }} (team {{ .CommonLabels.team }}){{ end }}
+{{- end }}
+
+{{ define "slack.color" -}}
+{{ if eq .Status "resolved" }}good{{ else if eq .CommonLabels.severity "critical" }}danger{{ else if eq .CommonLabels.severity "warning" }}warning{{ else }}#439FE0{{ end }}
+{{- end }}
+
+{{ define "slack.text" -}}
+{{ range .Alerts -}}
+*{{ .Annotations.summary }}*
+{{ .Annotations.description }}
+{{ if .Annotations.runbook_url }}Runbook: {{ .Annotations.runbook_url }}{{ end }}
+{{ if .Annotations.dashboard_url }}Dashboard (via SSM port-forward): {{ .Annotations.dashboard_url }}{{ end }}
+Labels: {{ range .Labels.SortedPairs }}{{ if ne .Name "alertname" }}{{ .Name }}={{ .Value }} {{ end }}{{ end }}
+{{ end -}}
+{{- end }}
+
+{{ define "sns.subject" -}}
+[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.team }})
+{{- end }}

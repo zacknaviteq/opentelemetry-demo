@@ -1,0 +1,103 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# YACE: CloudWatch -> Prometheus, only for the AWS services the project uses.
+# Every metric/statistic here costs GetMetricData requests ($0.01 per 1,000
+# metrics): add new entries deliberately. Discovery uses the Resource Groups
+# Tagging API, so resources are found automatically once they exist.
+apiVersion: v1alpha1
+discovery:
+  exportedTagsOnMetrics:
+    AWS/EC2: [Name, Project, Team]
+  jobs:
+    # ECS Fargate (Container Insights is off): per-service CPU/memory, free metrics.
+    - type: AWS/ECS
+      regions: [us-east-1]
+      period: 300
+      length: 600
+      metrics:
+        - name: CPUUtilization
+          statistics: [Average]
+        - name: MemoryUtilization
+          statistics: [Maximum]
+    # Load balancer level only (no per-AZ copies): requests, 5xx, latency.
+    - type: AWS/ApplicationELB
+      regions: [us-east-1]
+      period: 300
+      length: 600
+      dimensionNameRequirements: [LoadBalancer]
+      metrics:
+        - name: RequestCount
+          statistics: [Sum]
+          nilToZero: true
+        - name: HTTPCode_Target_5XX_Count
+          statistics: [Sum]
+          nilToZero: true
+        - name: HTTPCode_ELB_5XX_Count
+          statistics: [Sum]
+          nilToZero: true
+        - name: TargetResponseTime
+          statistics: [p99]
+    # Target group level: health.
+    - type: AWS/ApplicationELB
+      regions: [us-east-1]
+      period: 300
+      length: 600
+      dimensionNameRequirements: [TargetGroup, LoadBalancer]
+      metrics:
+        - name: HealthyHostCount
+          statistics: [Minimum]
+        - name: UnHealthyHostCount
+          statistics: [Maximum]
+    - type: AWS/NATGateway
+      regions: [us-east-1]
+      period: 300
+      length: 600
+      metrics:
+        - name: ErrorPortAllocation
+          statistics: [Sum]
+          nilToZero: true
+        - name: PacketsDropCount
+          statistics: [Sum]
+          nilToZero: true
+        - name: BytesOutToDestination
+          statistics: [Sum]
+          nilToZero: true
+    - type: AWS/Lambda
+      regions: [us-east-1]
+      period: 300
+      length: 600
+      dimensionNameRequirements: [FunctionName]
+      metrics:
+        - name: Invocations
+          statistics: [Sum]
+          nilToZero: true
+        - name: Errors
+          statistics: [Sum]
+          nilToZero: true
+        - name: Throttles
+          statistics: [Sum]
+          nilToZero: true
+    # Burstable instances only: what node_exporter cannot see.
+    - type: AWS/EC2
+      regions: [us-east-1]
+      period: 300
+      length: 600
+      dimensionNameRequirements: [InstanceId]
+      metrics:
+        - name: CPUCreditBalance
+          statistics: [Minimum]
+        - name: StatusCheckFailed
+          statistics: [Maximum]
+customNamespace:
+  # From monitoring/events.tf: ECS "Task State Change" STOPPED events -> metric filters.
+  - name: ecs_tasks
+    namespace: Monitoring/ECS
+    regions: [us-east-1]
+    period: 300
+    length: 600
+    metrics:
+      - name: TaskStopped
+        statistics: [Sum]
+      - name: TaskOomKilled
+        statistics: [Sum]
