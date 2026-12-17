@@ -51,5 +51,17 @@ fi
 systemctl daemon-reload
 systemctl enable node_exporter
 if [ "${CHANGED:-0}" = 1 ]; then systemctl restart node_exporter; else systemctl start node_exporter; fi
-sleep 2
-curl -fs localhost:9100/metrics | grep -q '^node_exporter_build_info' && echo "node_exporter ${VERSION} is up on :9100"
+# Wait for the endpoint. Read the whole body before grep: `curl | grep -q`
+# fails under pipefail (grep exits early, curl gets SIGPIPE, exit 23).
+OUT=$(mktemp)
+for _ in $(seq 1 15); do
+  if curl -fs -o "$OUT" localhost:9100/metrics && grep -q '^node_exporter_build_info' "$OUT"; then
+    rm -f "$OUT"
+    echo "node_exporter ${VERSION} is up on :9100"
+    exit 0
+  fi
+  sleep 2
+done
+rm -f "$OUT"
+echo "node_exporter did not answer on :9100" >&2
+exit 1
