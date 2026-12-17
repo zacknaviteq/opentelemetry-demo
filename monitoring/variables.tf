@@ -99,5 +99,5 @@ variable "create_host" {
     because one OpsAgent session policy can't hold the permissions for both.
   EOT
   type        = bool
-  default     = false
+  default     = true
 }
