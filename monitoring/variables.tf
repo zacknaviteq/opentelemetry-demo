@@ -76,17 +76,17 @@ variable "scrape_ingress" {
     "calc-web" = {
       from_port   = 9100
       to_port     = 9100
-      description = "Prometheus (monitoring) -> node_exporter"
+      description = "Prometheus (monitoring) to node_exporter"
     }
     "calc-k3s" = {
       from_port   = 9100
       to_port     = 9100
-      description = "Prometheus (monitoring) -> node_exporter"
+      description = "Prometheus (monitoring) to node_exporter"
     }
     "otel-demo-tasks" = {
       from_port   = 8888
       to_port     = 8889
-      description = "Prometheus (monitoring) -> otel-collector metrics"
+      description = "Prometheus (monitoring) to otel-collector metrics"
     }
   }
 }
