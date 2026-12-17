@@ -14,11 +14,13 @@ data "aws_subnet" "monitoring" {
 }
 
 resource "aws_instance" "monitoring" {
+  count = var.create_host ? 1 : 0
+
   ami                         = data.aws_ssm_parameter.al2023_arm64.value
   instance_type               = var.instance_type
   subnet_id                   = var.subnet_id
   associate_public_ip_address = false
-  vpc_security_group_ids      = [aws_security_group.monitoring.id]
+  vpc_security_group_ids      = [aws_security_group.monitoring[0].id]
   iam_instance_profile        = aws_iam_instance_profile.monitoring.name
   monitoring                  = false
 
@@ -55,6 +57,8 @@ resource "aws_instance" "monitoring" {
 }
 
 resource "aws_ebs_volume" "data" {
+  count = var.create_host ? 1 : 0
+
   availability_zone = data.aws_subnet.monitoring.availability_zone
   size              = var.data_volume_size
   type              = "gp3"
@@ -64,9 +68,11 @@ resource "aws_ebs_volume" "data" {
 }
 
 resource "aws_volume_attachment" "data" {
+  count = var.create_host ? 1 : 0
+
   device_name = "/dev/sdf"
-  volume_id   = aws_ebs_volume.data.id
-  instance_id = aws_instance.monitoring.id
+  volume_id   = aws_ebs_volume.data[0].id
+  instance_id = aws_instance.monitoring[0].id
 }
 
 # --- Who watches the watcher -----------------------------------------------------
@@ -74,11 +80,13 @@ resource "aws_volume_attachment" "data" {
 # monitoring-critical topic as critical alerts.
 
 resource "aws_cloudwatch_metric_alarm" "system_check" {
+  count = var.create_host ? 1 : 0
+
   alarm_name          = "${var.name}-host-system-check-failed"
   alarm_description   = "AWS hardware/network problem under the monitoring host. EC2 recovers it onto new hardware (same ID, IP and volumes)."
   namespace           = "AWS/EC2"
   metric_name         = "StatusCheckFailed_System"
-  dimensions          = { InstanceId = aws_instance.monitoring.id }
+  dimensions          = { InstanceId = aws_instance.monitoring[0].id }
   statistic           = "Maximum"
   period              = 60
   evaluation_periods  = 2
@@ -92,11 +100,13 @@ resource "aws_cloudwatch_metric_alarm" "system_check" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "instance_check" {
+  count = var.create_host ? 1 : 0
+
   alarm_name          = "${var.name}-host-instance-check-failed"
   alarm_description   = "The monitoring host OS is unresponsive. EC2 reboots it."
   namespace           = "AWS/EC2"
   metric_name         = "StatusCheckFailed_Instance"
-  dimensions          = { InstanceId = aws_instance.monitoring.id }
+  dimensions          = { InstanceId = aws_instance.monitoring[0].id }
   statistic           = "Maximum"
   period              = 60
   evaluation_periods  = 3
@@ -117,6 +127,8 @@ locals {
 }
 
 resource "aws_cloudwatch_metric_alarm" "heartbeat" {
+  count = var.create_host ? 1 : 0
+
   alarm_name          = "${var.name}-heartbeat-missing"
   alarm_description   = "Prometheus or Alertmanager on the monitoring host is down or not evaluating rules for 15 minutes. See monitoring/RUNBOOKS.md#watchdog."
   namespace           = local.heartbeat_namespace

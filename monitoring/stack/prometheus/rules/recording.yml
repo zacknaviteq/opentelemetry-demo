@@ -1,0 +1,51 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Recording rules: dashboards and alerts use these names, so the raw metric
+# names (YACE, span metrics, node_exporter) live in one place.
+groups:
+  - name: node.recording
+    interval: 30s
+    rules:
+      - record: instance:node_cpu_utilization:ratio
+        expr: 1 - avg without (cpu, mode) (rate(node_cpu_seconds_total{job="node", mode="idle"}[5m]))
+      - record: instance:node_memory_utilization:ratio
+        expr: 1 - (node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})
+      - record: instance:node_filesystem_avail:ratio
+        expr: node_filesystem_avail_bytes{job="node"} / node_filesystem_size_bytes{job="node"}
+      - record: instance:node_disk_io_time:ratio
+        expr: rate(node_disk_io_time_seconds_total{job="node"}[5m])
+      - record: instance:node_network_bytes:rate5m
+        expr: sum without (device) (rate(node_network_receive_bytes_total{job="node"}[5m]) + rate(node_network_transmit_bytes_total{job="node"}[5m]))
+
+  - name: ecs.recording
+    interval: 60s
+    rules:
+      # YACE reports NaN when CloudWatch has no datapoint; ">= 0" drops it.
+      - record: service:ecs_cpu_utilization:percent
+        expr: aws_ecs_cpuutilization_average{dimension_ServiceName!=""} >= 0
+      - record: service:ecs_memory_utilization_max:percent
+        expr: aws_ecs_memory_utilization_maximum{dimension_ServiceName!=""} >= 0
+
+  - name: red.recording
+    interval: 30s
+    rules:
+      - record: service:red_requests:rate5m
+        expr: sum by (service, team, env) (rate(traces_span_metrics_calls_total[5m]))
+      - record: service:red_errors:rate5m
+        expr: sum by (service, team, env) (rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[5m]))
+      - record: service:red_latency_ms:p50_5m
+        expr: histogram_quantile(0.50, sum by (service, team, env, le) (rate(traces_span_metrics_duration_milliseconds_bucket[5m])))
+      - record: service:red_latency_ms:p95_5m
+        expr: histogram_quantile(0.95, sum by (service, team, env, le) (rate(traces_span_metrics_duration_milliseconds_bucket[5m])))
+      - record: service:red_latency_ms:p99_5m
+        expr: histogram_quantile(0.99, sum by (service, team, env, le) (rate(traces_span_metrics_duration_milliseconds_bucket[5m])))
+      # Error ratios for multi-window burn-rate alerts (SLO 99.5% success).
+      - record: service:red_error_ratio:rate5m
+        expr: sum by (service, team, env) (rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[5m])) / sum by (service, team, env) (rate(traces_span_metrics_calls_total[5m]))
+      - record: service:red_error_ratio:rate30m
+        expr: sum by (service, team, env) (rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[30m])) / sum by (service, team, env) (rate(traces_span_metrics_calls_total[30m]))
+      - record: service:red_error_ratio:rate1h
+        expr: sum by (service, team, env) (rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[1h])) / sum by (service, team, env) (rate(traces_span_metrics_calls_total[1h]))
+      - record: service:red_error_ratio:rate6h
+        expr: sum by (service, team, env) (rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[6h])) / sum by (service, team, env) (rate(traces_span_metrics_calls_total[6h]))

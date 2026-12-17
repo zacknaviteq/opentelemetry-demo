@@ -1,0 +1,149 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+groups:
+  - name: node.alerts
+    rules:
+      - alert: InstanceDown
+        expr: up{job="node"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: 'EC2 {{ $labels.instance }} is down (node_exporter unreachable)'
+          description: 'Prometheus cannot scrape {{ $labels.instance }} ({{ $labels.instance_id }}, team {{ $labels.team }}) for 5m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#instancedown'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostHighCpu
+        expr: instance:node_cpu_utilization:ratio > 0.90
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'CPU above 90% on {{ $labels.instance }}'
+          description: 'CPU is {{ $value | humanizePercentage }} for 15m on {{ $labels.instance }} ({{ $labels.instance_type }}). On burstable types this also burns CPU credits.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hosthighcpu'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostMemoryLow
+        expr: instance:node_memory_utilization:ratio > 0.90
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Memory above 90% on {{ $labels.instance }}'
+          description: 'Memory used {{ $value | humanizePercentage }} on {{ $labels.instance }} for 10m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostmemorylow'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostMemoryCritical
+        expr: instance:node_memory_utilization:ratio > 0.97
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Memory almost exhausted on {{ $labels.instance }}'
+          description: 'Memory used {{ $value | humanizePercentage }} on {{ $labels.instance }}; the OOM killer is imminent.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostmemorylow'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostOomKillDetected
+        expr: increase(node_vmstat_oom_kill{job="node"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'OOM kill on {{ $labels.instance }}'
+          description: 'The kernel killed {{ $value | humanize }} process(es) for memory on {{ $labels.instance }} in 15m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostoomkilldetected'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostDiskWillFillIn24h
+        expr: |
+          instance:node_filesystem_avail:ratio < 0.40
+          and predict_linear(node_filesystem_avail_bytes{job="node"}[6h], 24 * 3600) < 0
+          and node_filesystem_readonly{job="node"} == 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Disk {{ $labels.mountpoint }} on {{ $labels.instance }} will fill within 24h'
+          description: '{{ $labels.mountpoint }} has {{ $value | humanizePercentage }} free and the 6h trend reaches 0 within a day.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostdiskwillfill'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostDiskWillFillIn4h
+        expr: |
+          instance:node_filesystem_avail:ratio < 0.20
+          and predict_linear(node_filesystem_avail_bytes{job="node"}[1h], 4 * 3600) < 0
+          and node_filesystem_readonly{job="node"} == 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Disk {{ $labels.mountpoint }} on {{ $labels.instance }} will fill within 4h'
+          description: '{{ $labels.mountpoint }} has {{ $value | humanizePercentage }} free and the 1h trend reaches 0 within 4h.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostdiskwillfill'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostDiskSpaceLow
+        expr: instance:node_filesystem_avail:ratio < 0.10 and node_filesystem_readonly{job="node"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Less than 10% free on {{ $labels.mountpoint }} ({{ $labels.instance }})'
+          description: '{{ $labels.mountpoint }} on {{ $labels.instance }} has {{ $value | humanizePercentage }} free.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostdiskwillfill'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostDiskIoSaturated
+        expr: instance:node_disk_io_time:ratio > 0.90
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Disk {{ $labels.device }} busy >90% on {{ $labels.instance }}'
+          description: 'IO time ratio {{ $value | humanizePercentage }} for 30m. gp3 baseline is 3000 IOPS / 125 MB/s.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostdiskiosaturated'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostNetworkErrors
+        expr: (rate(node_network_receive_errs_total{job="node"}[5m]) + rate(node_network_transmit_errs_total{job="node"}[5m])) > 1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Network errors on {{ $labels.instance }} {{ $labels.device }}'
+          description: '{{ $value | humanize }} errors/s for 15m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostnetworkerrors'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostClockSkew
+        expr: abs(node_timex_offset_seconds{job="node"}) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Clock skew on {{ $labels.instance }}'
+          description: 'Clock offset {{ $value | humanizeDuration }}; chronyd may be stopped.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostclockskew'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: HostRebooted
+        expr: changes(node_boot_time_seconds{job="node"}[1h]) > 0
+        labels: {severity: info}
+        annotations:
+          summary: '{{ $labels.instance }} rebooted'
+          description: 'Boot time changed in the last hour on {{ $labels.instance }}.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#hostrebooted'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet?var-instance={{ $labels.instance }}'
+
+      - alert: Ec2CpuCreditsLow
+        expr: aws_ec2_cpucredit_balance_minimum < 20
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: 'CPU credits low on {{ $labels.tag_Name }}'
+          description: '{{ $labels.tag_Name }} ({{ $labels.dimension_InstanceId }}) has {{ $value | humanize }} CPU credits; it will be throttled to baseline.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#ec2cpucreditslow'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet'
+
+      - alert: Ec2StatusCheckFailed
+        expr: aws_ec2_status_check_failed_maximum > 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: 'EC2 status check failing on {{ $labels.tag_Name }}'
+          description: 'AWS reports a failed status check for {{ $labels.dimension_InstanceId }}.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#ec2statuscheckfailed'
+          dashboard_url: 'http://localhost:3000/d/zp-ec2-fleet'

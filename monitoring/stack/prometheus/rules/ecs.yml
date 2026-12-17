@@ -1,0 +1,151 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# ECS Fargate (cluster otel-demo). Kubernetes equivalents:
+#   CrashLoopBackOff -> EcsTaskCrashLooping, OOMKilled -> EcsTaskOomKilled,
+#   replica mismatch -> EcsServiceNoRunningTasks, CPU throttling -> EcsServiceCpuSaturated.
+# The demo runs 08:00-18:00 Asia/Jerusalem SUN-THU; Alertmanager mutes env=otel-demo outside it.
+groups:
+  - name: ecs.alerts
+    rules:
+      - alert: EcsServiceNoRunningTasks
+        expr: max_over_time(service:ecs_cpu_utilization:percent[1d]) unless service:ecs_cpu_utilization:percent
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: 'ECS service {{ $labels.service }} has no running task'
+          description: 'Service {{ $labels.service }} in {{ $labels.dimension_ClusterName }} had CPU data in the last day but none for 15m: tasks are not running (failed start, crash, spot capacity).'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#ecsservicenorunningtasks'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+      - alert: EcsServiceCpuSaturated
+        expr: service:ecs_cpu_utilization:percent > 90
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'ECS service {{ $labels.service }} CPU at {{ $value | printf "%.0f" }}% of its task size'
+          description: 'Fargate caps CPU at the task size, so the service is being throttled. Raise cpu in infra/services.tf or find the hot path.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#ecsservicecpusaturated'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+      - alert: EcsServiceMemoryHigh
+        expr: service:ecs_memory_utilization_max:percent > 90
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'ECS service {{ $labels.service }} memory at {{ $value | printf "%.0f" }}% of its limit'
+          description: 'Peak memory is close to the task memory; the next spike is an OOM kill.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#ecsservicememoryhigh'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+      - alert: EcsTaskOomKilled
+        expr: max_over_time(aws_monitoring_ecs_task_oom_killed_sum[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'ECS task of {{ $labels.service }} was OOM killed'
+          description: 'A container of {{ $labels.service }} stopped with OutOfMemoryError (EventBridge task state change).'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#ecstaskoomkilled'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+      - alert: EcsTaskCrashLooping
+        expr: max_over_time(aws_monitoring_ecs_task_stopped_sum{dimension_StopCode=~"EssentialContainerExited|TaskFailedToStart"}[30m]) >= 2
+        labels: {severity: warning}
+        annotations:
+          summary: 'ECS service {{ $labels.service }} keeps restarting tasks'
+          description: '{{ $value | printf "%.0f" }} tasks stopped with {{ $labels.dimension_StopCode }} within 5 minutes.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#ecstaskcrashlooping'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+      - alert: EcsTaskStoppedUnexpectedly
+        expr: max_over_time(aws_monitoring_ecs_task_stopped_sum{dimension_StopCode=~"EssentialContainerExited|TaskFailedToStart|SpotInterruption"}[15m]) > 0
+        labels: {severity: info}
+        annotations:
+          summary: 'ECS task of {{ $labels.service }} stopped ({{ $labels.dimension_StopCode }})'
+          description: 'One-off task stop; ECS replaces it. Repeated stops raise EcsTaskCrashLooping.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#ecstaskcrashlooping'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+  - name: alb.alerts
+    rules:
+      - alert: AlbUnhealthyTargets
+        expr: aws_applicationelb_un_healthy_host_count_maximum > 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: 'ALB target group {{ $labels.dimension_TargetGroup }} has unhealthy targets'
+          description: '{{ $value | printf "%.0f" }} unhealthy target(s) behind {{ $labels.dimension_LoadBalancer }} for 10m: the site is degraded or down.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#albunhealthytargets'
+          dashboard_url: 'http://localhost:3000/d/zp-overview'
+
+      - alert: AlbTarget5xxRatioHigh
+        expr: |
+          (aws_applicationelb_httpcode_target_5_xx_count_sum + aws_applicationelb_httpcode_elb_5_xx_count_sum)
+            / (aws_applicationelb_request_count_sum > 50) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'ALB {{ $labels.dimension_LoadBalancer }} returns {{ $value | humanizePercentage }} 5xx'
+          description: 'More than 5% of requests failed with 5xx for 10m (at least 50 requests per 5m).'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#albtarget5xxratiohigh'
+          dashboard_url: 'http://localhost:3000/d/zp-overview'
+
+      - alert: AlbLatencyP99High
+        expr: aws_applicationelb_target_response_time_p99 > 2
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'ALB {{ $labels.dimension_LoadBalancer }} p99 latency {{ $value | humanizeDuration }}'
+          description: 'Target response time p99 above 2s for 15m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#alblatencyp99high'
+          dashboard_url: 'http://localhost:3000/d/zp-overview'
+
+  - name: aws.alerts
+    rules:
+      # Not muted at night: the scaler runs at 08:00 and 18:00.
+      - alert: LambdaErrors
+        expr: aws_lambda_errors_sum > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'Lambda {{ $labels.dimension_FunctionName }} failed'
+          description: '{{ $value | printf "%.0f" }} error(s) in 5m. For otel-demo-scaler this means the demo did not start or stop on schedule.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#lambdaerrors'
+          dashboard_url: 'http://localhost:3000/d/zp-overview'
+
+      - alert: LambdaThrottled
+        expr: aws_lambda_throttles_sum > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'Lambda {{ $labels.dimension_FunctionName }} throttled'
+          description: '{{ $value | printf "%.0f" }} throttled invocation(s) in 5m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#lambdaerrors'
+          dashboard_url: 'http://localhost:3000/d/zp-overview'
+
+      - alert: NatGatewayPortAllocationErrors
+        expr: aws_natgateway_error_port_allocation_sum > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'NAT gateway {{ $labels.dimension_NatGatewayId }} is out of source ports'
+          description: 'Outbound connections from private subnets are failing ({{ $value | printf "%.0f" }} errors / 5m).'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#natgatewayportallocationerrors'
+          dashboard_url: 'http://localhost:3000/d/zp-overview'
+
+      - alert: NatGatewayPacketsDropped
+        expr: aws_natgateway_packets_drop_count_sum > 1000
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'NAT gateway {{ $labels.dimension_NatGatewayId }} drops packets'
+          description: '{{ $value | printf "%.0f" }} packets dropped per 5m for 15m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#natgatewayportallocationerrors'
+          dashboard_url: 'http://localhost:3000/d/zp-overview'
+
+      - alert: CloudWatchMetricsMissing
+        expr: absent(aws_ecs_cpuutilization_average{dimension_ServiceName!=""} >= 0)
+        for: 30m
+        labels: {severity: warning, team: platform, env: otel-demo}
+        annotations:
+          summary: 'No ECS metrics from CloudWatch for 30m'
+          description: 'YACE returns no AWS/ECS data while the demo should be running: check YACE logs and its IAM role, or the scaler.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#cloudwatchmetricsmissing'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'

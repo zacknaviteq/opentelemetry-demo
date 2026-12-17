@@ -1,0 +1,124 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Self-monitoring: the stack watching itself (team platform).
+groups:
+  - name: meta.alerts
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severity: none, team: platform}
+        annotations:
+          summary: 'Always firing: proves the alert pipeline works'
+          description: 'Routed to the null receiver. Point it at a dead man switch (e.g. healthchecks.io) to be told when the stack itself dies.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#watchdog'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusTargetDown
+        expr: up{job!~"node|otel-collector.*"} == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Scrape target {{ $labels.job }}/{{ $labels.instance }} is down'
+          description: 'Prometheus could not scrape {{ $labels.instance }} for 10m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#prometheustargetdown'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusConfigReloadFailed
+        expr: prometheus_config_last_reload_successful == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Prometheus config reload failed'
+          description: 'The running config is the previous one. Check: docker logs prometheus.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#configreloadfailed'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusRuleEvaluationFailures
+        expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'Rule group {{ $labels.rule_group }} fails to evaluate'
+          description: '{{ $value | printf "%.0f" }} failures in 10m: some alerts cannot fire.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#prometheusruleevaluationfailures'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusRuleGroupSlow
+        expr: prometheus_rule_group_last_duration_seconds > prometheus_rule_group_interval_seconds
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Rule group {{ $labels.rule_group }} is slower than its interval'
+          description: 'Evaluation takes {{ $value | humanizeDuration }}; results are delayed.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#prometheusruleevaluationfailures'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusNotConnectedToAlertmanager
+        expr: prometheus_notifications_alertmanagers_discovered < 1
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Prometheus has no Alertmanager'
+          description: 'No alert can be delivered.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#alertmanagernotificationsfailing'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusNotificationsFailing
+        expr: rate(prometheus_notifications_errors_total[5m]) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Prometheus fails to send alerts to Alertmanager'
+          description: '{{ $value | humanize }} errors/s for 10m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#alertmanagernotificationsfailing'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusTsdbProblems
+        expr: increase(prometheus_tsdb_compactions_failed_total[1h]) > 0 or increase(prometheus_tsdb_reloads_failures_total[1h]) > 0 or increase(prometheus_tsdb_wal_corruptions_total[1h]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'Prometheus TSDB compaction, reload or WAL errors'
+          description: 'Check disk /data and docker logs prometheus.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#prometheustsdbproblems'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusHighCardinality
+        expr: prometheus_tsdb_head_series > 50000
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: 'Prometheus holds {{ $value | humanize }} active series'
+          description: 'Above the 50k budget for a t4g.small (2 GiB). Find the culprit: topk(10, count by (__name__) ({__name__=~".+"})).'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#prometheushighcardinality'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: PrometheusTsdbLarge
+        expr: (prometheus_tsdb_storage_blocks_bytes + prometheus_tsdb_wal_storage_size_bytes) > 12e9
+        for: 1h
+        labels: {severity: info}
+        annotations:
+          summary: 'Prometheus TSDB is {{ $value | humanize1024 }}B'
+          description: 'retention.size is 15GB on a 20 GiB volume; older data is dropped first.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#prometheustsdbproblems'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      # critical: Slack may be the broken part, so this also goes to SNS (email).
+      - alert: AlertmanagerNotificationsFailing
+        expr: rate(alertmanager_notifications_failed_total[5m]) > 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Alertmanager cannot deliver to {{ $labels.integration }}'
+          description: '{{ $value | humanize }} failed notifications/s to {{ $labels.integration }} for 10m. Check the Slack webhook secret monitoring/alertmanager-slack.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#alertmanagernotificationsfailing'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: AlertmanagerConfigReloadFailed
+        expr: alertmanager_config_last_reload_successful == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Alertmanager config reload failed'
+          description: 'The running config is the previous one. Check: docker logs alertmanager.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#configreloadfailed'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
