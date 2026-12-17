@@ -3,27 +3,27 @@
 
 output "instance_id" {
   description = "Monitoring host."
-  value       = aws_instance.monitoring.id
+  value       = one(aws_instance.monitoring[*].id)
 }
 
 output "private_ip" {
   description = "Private IP of the monitoring host (no public IP)."
-  value       = aws_instance.monitoring.private_ip
+  value       = one(aws_instance.monitoring[*].private_ip)
 }
 
 output "grafana_tunnel" {
   description = "Open Grafana on http://localhost:3000 (user admin, password in Secrets Manager monitoring/grafana-admin)."
-  value       = "aws ssm start-session --region ${var.region} --target ${aws_instance.monitoring.id} --document-name AWS-StartPortForwardingSession --parameters portNumber=3000,localPortNumber=3000"
+  value       = var.create_host ? "aws ssm start-session --region ${var.region} --target ${aws_instance.monitoring[0].id} --document-name AWS-StartPortForwardingSession --parameters portNumber=3000,localPortNumber=3000" : null
 }
 
 output "prometheus_tunnel" {
   description = "Open Prometheus on http://localhost:9090."
-  value       = "aws ssm start-session --region ${var.region} --target ${aws_instance.monitoring.id} --document-name AWS-StartPortForwardingSession --parameters portNumber=9090,localPortNumber=9090"
+  value       = var.create_host ? "aws ssm start-session --region ${var.region} --target ${aws_instance.monitoring[0].id} --document-name AWS-StartPortForwardingSession --parameters portNumber=9090,localPortNumber=9090" : null
 }
 
 output "alertmanager_tunnel" {
   description = "Open Alertmanager on http://localhost:9093."
-  value       = "aws ssm start-session --region ${var.region} --target ${aws_instance.monitoring.id} --document-name AWS-StartPortForwardingSession --parameters portNumber=9093,localPortNumber=9093"
+  value       = var.create_host ? "aws ssm start-session --region ${var.region} --target ${aws_instance.monitoring[0].id} --document-name AWS-StartPortForwardingSession --parameters portNumber=9093,localPortNumber=9093" : null
 }
 
 output "config_bucket" {

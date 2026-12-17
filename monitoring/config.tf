@@ -103,13 +103,15 @@ resource "aws_s3_object" "stack" {
 }
 
 resource "aws_ssm_association" "sync" {
+  count = var.create_host ? 1 : 0
+
   association_name    = "${var.name}-sync"
   name                = "AWS-RunShellScript"
   schedule_expression = "rate(1 day)"
 
   targets {
     key    = "InstanceIds"
-    values = [aws_instance.monitoring.id]
+    values = [aws_instance.monitoring[0].id]
   }
 
   parameters = {
@@ -123,7 +125,7 @@ resource "aws_ssm_association" "sync" {
         "/usr/local/sbin/monitoring-sync.sh",
         aws_s3_bucket.config.id,
         var.region,
-        aws_ebs_volume.data.id,
+        aws_ebs_volume.data[0].id,
         aws_secretsmanager_secret.slack.name,
         aws_secretsmanager_secret.grafana_admin.name,
         local.heartbeat_namespace,
@@ -145,6 +147,8 @@ resource "aws_ssm_association" "sync" {
 # State Manager installs node_exporter and Prometheus discovers it (ec2_sd).
 
 resource "aws_ssm_document" "node_exporter" {
+  count = var.create_host ? 1 : 0
+
   name            = "${var.name}-install-node-exporter"
   document_type   = "Command"
   document_format = "JSON"
@@ -167,9 +171,11 @@ resource "aws_ssm_document" "node_exporter" {
 }
 
 resource "aws_ssm_association" "node_exporter" {
+  count = var.create_host ? 1 : 0
+
   association_name    = "${var.name}-node-exporter"
-  name                = aws_ssm_document.node_exporter.name
-  document_version    = aws_ssm_document.node_exporter.latest_version
+  name                = aws_ssm_document.node_exporter[0].name
+  document_version    = aws_ssm_document.node_exporter[0].latest_version
   schedule_expression = "rate(1 day)"
   max_concurrency     = "50%"
   max_errors          = "100%"

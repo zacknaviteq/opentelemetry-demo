@@ -90,3 +90,14 @@ variable "scrape_ingress" {
     }
   }
 }
+
+variable "create_host" {
+  description = <<-EOT
+    Create the monitoring host and what needs it (security group, data volume,
+    host alarms, SSM associations). false keeps only the config bucket, IAM,
+    secrets, SNS and event plumbing. The first rollout applies false, then true,
+    because one OpsAgent session policy can't hold the permissions for both.
+  EOT
+  type        = bool
+  default     = false
+}

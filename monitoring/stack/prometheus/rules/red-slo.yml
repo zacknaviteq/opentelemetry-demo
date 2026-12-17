@@ -1,0 +1,88 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# RED + SLO burn rate for every service that sends spans to the collector.
+# SLO: 99.5% of server/consumer spans succeed (error budget 0.5%).
+# Burn-rate windows (Google SRE workbook): 14.4x over 5m+1h -> page,
+# 6x over 30m+6h -> ticket. Services under 0.05 req/s are ignored (noise).
+# Note: flagd feature flags (paymentFailure, adFailure, ...) inject errors on purpose.
+groups:
+  - name: red.alerts
+    rules:
+      - alert: ServiceErrorBudgetBurnFast
+        expr: |
+          service:red_error_ratio:rate5m > (14.4 * 0.005)
+          and service:red_error_ratio:rate1h > (14.4 * 0.005)
+          and service:red_requests:rate5m > 0.05
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: '{{ $labels.service }} burns its error budget 14x too fast'
+          description: '{{ $value | humanizePercentage }} of {{ $labels.service }} requests fail (5m and 1h windows); at this rate the 30-day budget lasts about 2 days.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#serviceerrorbudgetburn'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+      - alert: ServiceErrorBudgetBurnSlow
+        expr: |
+          service:red_error_ratio:rate30m > (6 * 0.005)
+          and service:red_error_ratio:rate6h > (6 * 0.005)
+          and service:red_requests:rate5m > 0.05
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.service }} burns its error budget 6x too fast'
+          description: '{{ $value | humanizePercentage }} of {{ $labels.service }} requests fail (30m and 6h windows).'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#serviceerrorbudgetburn'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+      - alert: ServiceLatencyP99High
+        expr: service:red_latency_ms:p99_5m > 2000 and service:red_requests:rate5m > 0.05
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.service }} p99 latency {{ $value | printf "%.0f" }} ms'
+          description: 'p99 of server spans above 2s for 15m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#servicelatencyp99high'
+          dashboard_url: 'http://localhost:3000/d/zp-workload?var-service={{ $labels.service }}'
+
+  - name: collector.alerts
+    rules:
+      - alert: OtelCollectorDown
+        expr: absent(up{job="otel-collector"} == 1)
+        for: 10m
+        labels: {severity: critical, team: otel-demo, env: otel-demo}
+        annotations:
+          summary: 'otel-collector is not scraped'
+          description: 'No healthy otel-collector target at otel-collector.otel-demo.local:8889 for 10m during working hours: RED metrics, logs and traces are lost.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#otelcollectordown'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: OtelCollectorExportFailing
+        expr: |
+          sum by (exporter, team, env) (
+            rate(otelcol_exporter_send_failed_spans[5m])
+            or rate(otelcol_exporter_send_failed_metric_points[5m])
+            or rate(otelcol_exporter_send_failed_log_records[5m])
+          ) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 'otel-collector exporter {{ $labels.exporter }} is failing'
+          description: '{{ $value | humanize }} items/s fail to export (X-Ray, CloudWatch Logs or EMF) for 15m.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#otelcollectorexportfailing'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'
+
+      - alert: OtelCollectorRefusingData
+        expr: |
+          sum by (receiver, team, env) (
+            rate(otelcol_receiver_refused_spans[5m])
+            or rate(otelcol_receiver_refused_metric_points[5m])
+            or rate(otelcol_receiver_refused_log_records[5m])
+          ) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'otel-collector receiver {{ $labels.receiver }} refuses data'
+          description: 'Usually the memory_limiter: the collector (512 CPU / 1 GiB) is overloaded.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#otelcollectorexportfailing'
+          dashboard_url: 'http://localhost:3000/d/zp-monitoring-health'

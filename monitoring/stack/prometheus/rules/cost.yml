@@ -1,0 +1,49 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Cost/efficiency: info only, delivered as a daily digest.
+groups:
+  - name: cost.recording
+    interval: 5m
+    rules:
+      - record: service:ecs_cpu_utilization:avg1d
+        expr: avg_over_time(service:ecs_cpu_utilization:percent[1d])
+      - record: service:ecs_memory_utilization_max:max1d
+        expr: max_over_time(service:ecs_memory_utilization_max:percent[1d])
+      - record: instance:node_cpu_utilization:avg1d
+        expr: avg_over_time(instance:node_cpu_utilization:ratio[1d])
+      - record: instance:node_memory_utilization:max1d
+        expr: max_over_time(instance:node_memory_utilization:ratio[1d])
+      - record: natgateway:bytes_out:sum1d
+        expr: sum by (dimension_NatGatewayId, team) (sum_over_time(aws_natgateway_bytes_out_to_destination_sum[1d])) / 5
+  - name: cost.alerts
+    rules:
+      - alert: EcsServiceOverProvisioned
+        expr: service:ecs_cpu_utilization:avg1d < 5 and service:ecs_memory_utilization_max:max1d < 30
+        for: 6h
+        labels: {severity: info}
+        annotations:
+          summary: 'ECS service {{ $labels.service }} is over-provisioned'
+          description: 'Over the last day: CPU avg {{ $value | printf "%.1f" }}% of the task, memory peak under 30%. Halve cpu/memory in infra/services.tf.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#rightsizing'
+          dashboard_url: 'http://localhost:3000/d/zp-cost'
+
+      - alert: Ec2InstanceIdle
+        expr: instance:node_cpu_utilization:avg1d < 0.05 and instance:node_memory_utilization:max1d < 0.40
+        for: 6h
+        labels: {severity: info}
+        annotations:
+          summary: 'EC2 {{ $labels.instance }} is mostly idle'
+          description: 'CPU avg {{ $value | humanizePercentage }} and memory peak under 40% over a day: a smaller type or a schedule may do.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#rightsizing'
+          dashboard_url: 'http://localhost:3000/d/zp-cost'
+
+      - alert: NatGatewayHighTraffic
+        expr: natgateway:bytes_out:sum1d > 5e9
+        for: 1h
+        labels: {severity: info}
+        annotations:
+          summary: 'NAT gateway sent {{ $value | humanize1024 }}B in a day'
+          description: 'NAT processing costs $0.045/GB. Check which tasks pull images or call AWS APIs; VPC endpoints may be cheaper.'
+          runbook_url: 'https://github.com/zacknaviteq/opentelemetry-demo/blob/main/monitoring/RUNBOOKS.md#natgatewayhightraffic'
+          dashboard_url: 'http://localhost:3000/d/zp-cost'
